@@ -1112,6 +1112,31 @@ function RoundSummaryBanner({ roster }) {
 // ============================================================================
 // צד שחקן
 // ============================================================================
+// הודעה בולטת לכל השחקנים (לדוגמה: "המגרש בשזרוע, צפי סיום אמצע
+// ינואר") — ציבורי לגמרי, בלי cred, נטען פעם אחת. מוצג כדבר הראשון
+// במסך השחקן (מיד אחרי ה"שלום"), בלי שום כפתור-הרחבה — ר' שיחה עם
+// המשתמש: "שיהיה בולט."
+function AnnouncementBanner() {
+  const [ann, setAnn] = useState(null); // {text, active} | null (עוד לא נטען)
+  useEffect(() => {
+    (async () => {
+      const { data } = await db.rpc("get_announcement");
+      if (data && data[0]) setAnn({ text: data[0].announcement_text, active: data[0].announcement_active });
+    })();
+  }, []);
+  if (!ann || !ann.active || !ann.text) return null;
+  return (
+    <div style={{
+      background: "linear-gradient(135deg,#fff7e6,#ffedd5)", border: "2px solid #f59e0b",
+      borderRadius: 16, padding: "16px 18px", marginBottom: 14, textAlign: "center",
+      fontSize: 15, fontWeight: 700, color: "#7c2d12", lineHeight: 1.6,
+      boxShadow: "0 4px 14px rgba(245,158,11,.25)",
+    }}>
+      {ann.text}
+    </div>
+  );
+}
+
 function PlayerView({ roster, pending, games, session, identity, now, refresh, loadIdentity, attendanceCounts, authError }) {
   const signOut = async () => { try { localStorage.removeItem("pendingJoin"); } catch {} await db.auth.signOut(); await loadIdentity(); };
 
@@ -1165,6 +1190,7 @@ function PlayerView({ roster, pending, games, session, identity, now, refresh, l
       <section style={S.hello}>
         <div style={S.helloName}>שלום, {me.name} 👋</div>
       </section>
+      <AnnouncementBanner />
       {nextToOpen && <CountdownBanner game={nextToOpen} now={now} />}
       {visible.length===0 && <div style={S.empty}>אין כרגע משחקים מפורסמים.</div>}
       {visible.map(g => <GameCard key={g.id} game={g} roster={roster} me={me} now={now} refresh={refresh} attendanceCounts={attendanceCounts} hideHeader={g.id===bannerAdjacentGameId} />)}
@@ -2255,6 +2281,25 @@ function AdminGames({ games, roster, now, refresh, cred, attendanceCounts, grade
     try { localStorage.setItem("teamZoom", nz); } catch {}
     return nz;
   });
+  // הודעה בולטת לכל השחקנים (ר' שיחה עם המשתמש: "המגרש בשזרוע, צפי
+  // סיום אמצע ינואר... שיהיה בולט") — get_announcement ציבורי לגמרי,
+  // נטען גם כאן (לא רק ב-AnnouncementBanner לשחקן) כדי לטעון את הטקסט
+  // הקיים לעריכה חוזרת, גם אם הוא כרגע כבוי (active=false).
+  const [showAnn,setShowAnn] = useState(false);
+  const [annText,setAnnText] = useState("");
+  const [annActive,setAnnActive] = useState(false);
+  const [annSaved,setAnnSaved] = useState("");
+  useEffect(() => {
+    (async () => {
+      const { data } = await db.rpc("get_announcement");
+      if (data && data[0]) { setAnnText(data[0].announcement_text || ""); setAnnActive(!!data[0].announcement_active); }
+    })();
+  }, []);
+  const saveAnnouncement = async () => {
+    const ok = await callAdmin("admin_set_announcement", { input_text: annText, input_active: annActive, input_pw: cred.pw||null, input_phone: cred.phone||null, input_pin: cred.pin||null });
+    setAnnSaved(ok ? "נשמר! ✓" : "השמירה נכשלה");
+    setTimeout(()=>setAnnSaved(""), 2500);
+  };
   // משחק שכבר יש לו תוצאה שמורה (admin_set_game_result) "נצרב" להיסטוריה —
   // נעלם לגמרי מטאב "משחקים" (גם מהרשימה הפעילה וגם מ"משחקים קודמים
   // ונעולים"), לא רק מתקפל, ונשאר נגיש רק דרך טאב "📜 היסטוריה" (ר' שיחה
@@ -2294,6 +2339,16 @@ function AdminGames({ games, roster, now, refresh, cred, attendanceCounts, grade
   const hasOpenGame = sorted.length > 0;
   return (
     <section style={S.card}>
+      <button className="btn small" style={{width:"100%",marginBottom:8}} onClick={()=>setShowAnn(v=>!v)}>📢 הודעה לכל השחקנים {showAnn?"▲":"▼"}</button>
+      {showAnn && (
+        <div style={{marginBottom:12,padding:12,border:"1px solid #e2e8e2",borderRadius:10}}>
+          <textarea style={{...S.input,minHeight:80,fontFamily:"inherit"}} value={annText} onChange={e=>setAnnText(e.target.value)} placeholder="לדוגמה: המגרש בשזרוע, צפי סיום אמצע ינואר." />
+          <label style={{...S.flagLabel,marginTop:6,display:"flex"}}>
+            <input type="checkbox" checked={annActive} onChange={e=>setAnnActive(e.target.checked)} /> מוצגת לשחקנים כרגע
+          </label>
+          <button className="btn primary small" style={{width:"100%",marginTop:6}} onClick={saveAnnouncement}>{annSaved || "💾 שמור הודעה"}</button>
+        </div>
+      )}
       <div style={S.rowBetween}>
         <h2 style={S.h2}>משחקים</h2>
         {hasOpenGame && <button className="btn primary small" onClick={()=>setShowNew(v=>!v)}>{showNew?"בטל":"+ משחק"}</button>}

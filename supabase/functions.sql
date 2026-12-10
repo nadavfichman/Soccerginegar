@@ -1332,6 +1332,29 @@ grant execute on function check_summary_access(text, text) to anon, authenticate
 revoke all on function require_summary_access(text, text, text, text) from public;
 grant execute on function get_round_summary_latest() to anon, authenticated;
 
+-- migrations/0052: הודעה בולטת לכל השחקנים (המגרש בשזרוע, אין
+-- משחקים בינתיים) — settings מקבלת announcement_text/announcement_active.
+-- get_announcement ציבורי לגמרי (כמו get_published_teams), מחזיר תמיד
+-- את השורה (גם כש-active=false) כדי שמסך העריכה של האדמין יוכל לטעון
+-- טקסט קיים גם כשההודעה כבויה כרגע — ההחלטה "להציג" נשארת אצל הלקוח.
+create or replace function get_announcement()
+returns table(announcement_text text, announcement_active boolean)
+language plpgsql security definer as $$
+begin
+  return query select s.announcement_text, s.announcement_active from settings s where s.id = 1;
+end; $$;
+grant execute on function get_announcement() to anon, authenticated;
+
+create or replace function admin_set_announcement(input_text text, input_active boolean, input_pw text default null, input_phone text default null, input_pin text default null)
+returns boolean language plpgsql security definer as $$
+declare v_role text;
+begin
+  v_role := require_admin(input_pw, input_phone, input_pin);
+  update settings set announcement_text = input_text, announcement_active = input_active where id = 1;
+  perform log_admin_action(v_role, coalesce(input_phone,'super'), 'admin_set_announcement', jsonb_build_object('active', input_active));
+  return true;
+end; $$;
+
 -- migrations/0041: שחקן יכול לבחור ולצפות בכל סיכום מפורסם, לא רק
 -- האחרון — ציבוריות לגמרי כמו get_round_summary_latest ("נראות"
 -- נשלטת ע"י published, לא ע"י cred). get_round_summary_by_game

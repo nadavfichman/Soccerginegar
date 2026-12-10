@@ -89,3 +89,17 @@ jobs:
           done
           echo "כשל: $URL לא הגיש את האפליקציה האמיתית אחרי כל הניסיונות (סטטוס אחרון: $STATUS)"
           exit 1
+
+      # Supabase (free tier) מכניס פרויקט ל-pause אחרי כ-7 ימים בלי שום
+      # קריאת API — הבדיקה למעלה פוגעת רק ב-Vercel (אחסון סטטי, לא "נרדם"
+      # בעצמו), אף פעם לא ב-Supabase. בתקופה שאין משחקים/שימוש אמיתי
+      # (ר' שיחה עם המשתמש — "המגרש בשזרוע... שלא ירדם") צריך פינג ייעודי,
+      # לא רק ביקור בדף. קריאה קריאה-בלבד זניחה לטבלה ציבורית (games),
+      # אותו מפתח anon/publishable שכבר חי ב-index.html (מוגן ב-RLS, לא סוד).
+      - name: Ping Supabase to prevent free-tier auto-pause
+        run: |
+          SUPA_URL=$(grep -oP 'const SUPABASE_URL = "\K[^"]+' index.html)
+          SUPA_KEY=$(grep -oP 'const SUPABASE_KEY = "\K[^"]+' index.html)
+          curl -sf "$SUPA_URL/rest/v1/games?select=id&limit=1" \
+            -H "apikey: $SUPA_KEY" -H "Authorization: Bearer $SUPA_KEY" > /dev/null
+          echo "Supabase נפגש — נשאר פעיל."

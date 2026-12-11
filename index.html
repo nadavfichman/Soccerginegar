@@ -1142,7 +1142,7 @@ function PlayerView({ roster, pending, games, session, identity, now, refresh, l
 
   // אין חיבור מאומת כלל — טופס הצטרפות מלא (שם+טלפון+מייל) לפני האימות
   if (!session) {
-    return <JoinScreen roster={roster} pending={pending} authError={authError} />;
+    return <JoinScreen roster={roster} pending={pending} authError={authError} loadIdentity={loadIdentity} refresh={refresh} />;
   }
   // מחובר אך אין עדיין שחקן/בקשה מקושרים — שולח אוטומטית את הפרטים שנשמרו לפני האימות
   if (!identity) {
@@ -1214,7 +1214,7 @@ function PlayerView({ roster, pending, games, session, identity, now, refresh, l
 // קישור בכלל — verifyOtp() יוצר session ישירות, בלי redirect. דורש שגם
 // תבנית המייל ב-Supabase (Authentication → Email Templates → Magic Link)
 // תציג את {{ .Token }} ולא תכלול קישור לחיצה, אחרת הבעיה חוזרת.
-function JoinScreen({ roster, pending, authError }) {
+function JoinScreen({ roster, pending, authError, loadIdentity, refresh }) {
   const [name,setName]=useState(""); const [phone,setPhone]=useState(""); const [email,setEmail]=useState("");
   const [err,setErr]=useState(""); const [sent,setSent]=useState(false); const [busy,setBusy]=useState(false);
   const [code,setCode]=useState(""); const [verifying,setVerifying]=useState(false);
@@ -1223,6 +1223,14 @@ function JoinScreen({ roster, pending, authError }) {
     setErr("");
     if (!validName(name)) { setErr("נא להזין שם פרטי ושם משפחה"); return; }
     if (!validPhone(phone)) { setErr("מספר טלפון לא תקין (למשל 0501234567)"); return; }
+    const hasEmail = email.trim().length > 0;
+    if (!hasEmail) {
+      // נתיב קוד-כניסה חליפי שאדמין הפיק (בלי מייל, ר' migrations/0053) —
+      // אין מה לשלוח; עוברים ישר למסך הקלדת הקוד. לא מוצג/מוסבר כאפשרות —
+      // רק שחקן שקיבל קוד מהאדמין ישאיר את שדה המייל ריק בכוונה.
+      setSent(true);
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setErr("כתובת מייל לא תקינה"); return; }
     const dupErr = findDuplicate(name, phone, email, roster||[], pending||[], null);
     if (dupErr) { setErr(dupErr); return; }
@@ -1243,8 +1251,26 @@ function JoinScreen({ roster, pending, authError }) {
 
   const verify = async () => {
     setErr("");
-    if (!/^\d{4,10}$/.test(code.trim())) { setErr("נא להזין את הקוד שקיבלת במייל"); return; }
+    if (!/^\d{4,10}$/.test(code.trim())) { setErr("נא להזין את הקוד שקיבלת"); return; }
     setVerifying(true);
+    if (!email.trim()) {
+      // נתיב קוד-כניסה חליפי (בלי מייל) — בודקים תקינות *לפני* יצירת session
+      // (כדי לא "להעיף" את המשתמש ממסך זה על קוד שגוי/מוקלד-לא-נכון), ורק
+      // אחר כך יוצרים session אנונימי ומנצלים את הקוד בפועל.
+      const { data: valid, error: checkErr } = await db.rpc("check_player_relink_code", { input_phone: normPhone(phone), input_code: code.trim() });
+      if (checkErr || !valid) { setVerifying(false); setErr("קוד שגוי או שפג תוקפו. פנה לאדמין לקוד חדש."); return; }
+      const { data: { session: s } } = await db.auth.getSession();
+      if (!s) {
+        const { error: anonErr } = await db.auth.signInAnonymously();
+        if (anonErr) { setVerifying(false); setErr("שגיאה בהתחברות — נסה שוב"); return; }
+      }
+      const { data, error } = await db.rpc("redeem_player_relink_code", { input_phone: normPhone(phone), input_code: code.trim() });
+      setVerifying(false);
+      if (error || data !== "ok") { setErr("קוד שגוי או שפג תוקפו. פנה לאדמין לקוד חדש."); return; }
+      if (refresh) await refresh();
+      if (loadIdentity) await loadIdentity();
+      return;
+    }
     const { error } = await db.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" });
     setVerifying(false);
     if (error) { setErr("קוד שגוי או שפג תוקפו. אפשר לבקש קוד חדש למטה."); return; }
@@ -1257,18 +1283,18 @@ function JoinScreen({ roster, pending, authError }) {
         <section style={S.card}>
           <div style={S.waitBig}>📧</div>
           <h2 style={S.centerTitle}>הזן את הקוד שקיבלת</h2>
-          <p style={S.centerText}>שלחנו קוד אימות לכתובת {email}.</p>
+          <p style={S.centerText}>{email.trim() ? ("שלחנו קוד אימות לכתובת "+email+".") : "הזן את הקוד שקיבלת."}</p>
           {/* לא נקבע אורך קבוע (maxLength/regex) בכוונה — אורך הקוד נקבע ע"י הגדרות
               Supabase (Authentication → Providers → Email) ולא בשליטת הקוד כאן;
               קיבוע ל-6 ספרות גרם לבאג אמיתי כשהפרויקט הזה שולח קוד בן 8 ספרות. */}
           <input style={{...S.input, textAlign:"center", fontSize:24, letterSpacing:4}} value={code}
             onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,10))}
-            placeholder="הקוד מהמייל" inputMode="numeric" onKeyDown={e=>e.key==="Enter"&&verify()} />
+            placeholder="הקוד" inputMode="numeric" onKeyDown={e=>e.key==="Enter"&&verify()} />
           {err && <p style={S.errText}>{err}</p>}
           <button className="btn primary" style={{marginTop:10,width:"100%"}} onClick={verify} disabled={verifying || code.trim().length<4}>{verifying?"מאמת…":"אמת קוד"}</button>
           <p style={{...S.centerText,fontSize:13,color:"#9ca79c",marginTop:10}}>
-            לא רואה את המייל? בדוק גם בתיקיית הספאם. <span style={S.linkText} onClick={resend}>{busy?"שולח…":"שלח קוד חדש"}</span>
-            {" · "}<span style={S.linkText} onClick={()=>{setSent(false);setCode("");setErr("");}}>חזרה לעריכת הפרטים</span>
+            {email.trim() && (<>לא רואה את המייל? בדוק גם בתיקיית הספאם. <span style={S.linkText} onClick={resend}>{busy?"שולח…":"שלח קוד חדש"}</span>{" · "}</>)}
+            <span style={S.linkText} onClick={()=>{setSent(false);setCode("");setErr("");}}>חזרה לעריכת הפרטים</span>
           </p>
         </section>
       </main>
@@ -1310,6 +1336,11 @@ function AutoSubmitScreen({ session, refresh, loadIdentity, roster, pending }) {
   // של הטבלה מהדפדפן (ר' תיקון האבטחה: כל כתיבה עוברת דרך RPC מאומת).
   useEffect(() => {
     (async () => {
+      // session אנונימי (נתיב קוד-כניסה חליפי בלי מייל, ר' migrations/0053) —
+      // אין כאן בכלל מה "לשלוח"; redeem_player_relink_code+loadIdentity כבר
+      // טופלו בתוך JoinScreen.verify() עצמה. נשארים במסך טעינה פשוט עד
+      // שהזהות תתעדכן ו-PlayerView יעבור למסך הרגיל לבד.
+      if (!session.user.email) return;
       let raw = null;
       try { raw = localStorage.getItem("pendingJoin"); } catch {}
       if (!raw) { setState("needProfile"); return; }
@@ -3531,6 +3562,36 @@ function AdminRoster({ roster, admins, refresh, cred, attendanceCounts, grades, 
   const [newGroup,setNewGroup]=useState("primary");
   const [err,setErr]=useState("");
 
+  // קוד כניסה חליפי בלי מייל (migrations/0053) — נדיר, רק כששחקן פונה
+  // אישית לאדמין ולא מצליח לקבל/להקליד קוד אימות במייל. טופס נפרד,
+  // מכוון, לא מוצג לשחקנים בשום מקום.
+  const [showRelink,setShowRelink]=useState(false);
+  const [relinkName,setRelinkName]=useState(""); const [relinkPhone,setRelinkPhone]=useState("");
+  const [relinkGanigari,setRelinkGanigari]=useState(false); const [relinkVatik,setRelinkVatik]=useState(false);
+  const [relinkGroup,setRelinkGroup]=useState("primary"); const [relinkGrade,setRelinkGrade]=useState("");
+  const [relinkErr,setRelinkErr]=useState(""); const [relinkCode,setRelinkCode]=useState(""); const [relinkBusy,setRelinkBusy]=useState(false);
+
+  const generateRelinkCode = async () => {
+    setRelinkErr(""); setRelinkCode("");
+    if (!validName(relinkName)) { setRelinkErr("נא להזין שם פרטי ושם משפחה"); return; }
+    if (!validPhone(relinkPhone)) { setRelinkErr("טלפון לא תקין"); return; }
+    let grade = null;
+    if (relinkGrade.trim() !== "") {
+      grade = parseInt(relinkGrade, 10);
+      if (!Number.isFinite(grade) || grade < 1 || grade > 99) { setRelinkErr("דירוג חייב להיות מספר בין 1 ל-99"); return; }
+    }
+    setRelinkBusy(true);
+    const code = await callAdmin("admin_create_player_relink_code", {
+      input_name: relinkName.trim(), input_phone: normPhone(relinkPhone),
+      input_is_ganigari: relinkGanigari, input_is_vatik: relinkVatik, input_group: relinkGroup,
+      input_grade: grade, input_pw: cred.pw,
+    });
+    setRelinkBusy(false);
+    if (!code) return;
+    setRelinkCode(code);
+    await refresh();
+  };
+
   const add = async () => {
     setErr("");
     if (!validName(name)) { setErr("נא להזין שם פרטי ושם משפחה"); return; }
@@ -3655,6 +3716,33 @@ function AdminRoster({ roster, admins, refresh, cred, attendanceCounts, grades, 
         </div>
         {err && <p style={S.errText}>{err}</p>}
       </div>
+
+      <p style={{...S.hint,marginTop:10}}>
+        <span style={S.linkText} onClick={()=>setShowRelink(v=>!v)}>🔑 הפק קוד כניסה בלי מייל (שחקן לא מצליח להירשם) {showRelink?"▲":"▼"}</span>
+      </p>
+      {showRelink && (
+        <div style={S.formBox}>
+          <p style={S.hint}>לשימוש נדיר בלבד — כשהשחקן פונה אליך אישית ולא מצליח לקבל/להקליד קוד אימות במייל. מלא את פרטי השחקן (אם הטלפון כבר קיים ברשימה — רק יופק קוד, שאר הפרטים לא יושפעו), ומסור לו את הקוד ישירות (וואטסאפ/טלפון).</p>
+          <input style={S.input} placeholder="שם פרטי ושם משפחה" value={relinkName} onChange={e=>setRelinkName(e.target.value)} />
+          <input style={{...S.input,marginTop:8}} placeholder="טלפון 0501234567" value={relinkPhone} inputMode="tel" onChange={e=>setRelinkPhone(e.target.value)} />
+          <div style={S.flagRow}>
+            <label style={S.flagLabel}><input type="checkbox" checked={relinkGanigari} onChange={e=>setRelinkGanigari(e.target.checked)} /> גניגרי</label>
+            <label style={S.flagLabel}><input type="checkbox" checked={relinkVatik} onChange={e=>setRelinkVatik(e.target.checked)} /> ותיק</label>
+            <select style={S.selectSm} value={relinkGroup} onChange={e=>setRelinkGroup(e.target.value)}>
+              <option value="primary">קבוצה ראשית</option>
+              <option value="secondary">קבוצה משנית</option>
+            </select>
+          </div>
+          <input style={{...S.input,marginTop:8,maxWidth:140}} placeholder="ציון (אופציונלי, 1-99)" value={relinkGrade} inputMode="numeric" onChange={e=>setRelinkGrade(e.target.value.replace(/\D/g,""))} />
+          <button className="btn primary small" style={{marginTop:8,width:"100%"}} onClick={generateRelinkCode} disabled={relinkBusy}>{relinkBusy?"מפיק…":"הפק קוד"}</button>
+          {relinkErr && <p style={S.errText}>{relinkErr}</p>}
+          {relinkCode && (
+            <p style={{...S.hint,marginTop:8,fontSize:16,fontWeight:700,color:"#166534"}}>
+              הקוד: {relinkCode} — מסור אותו לשחקן ישירות. הוא יקליד את הטלפון ואת הקוד הזה באפליקציה, בלי למלא מייל.
+            </p>
+          )}
+        </div>
+      )}
 
       <div style={{display:"flex",gap:8,marginTop:12}}>
         <input style={S.input} placeholder="🔍 חיפוש לפי שם…" value={search} onChange={e=>setSearch(e.target.value)} />

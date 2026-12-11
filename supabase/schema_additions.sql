@@ -111,3 +111,17 @@ create table if not exists game_round_summary_ratings (
   primary key (game_id, player_id)
 );
 alter table game_round_summary_ratings enable row level security;
+
+-- קוד כניסה חליפי שהאדמין מפיק (migrations/0053) — לשחקן שלא מצליח לקבל/
+-- להקליד קוד אימות במייל. נדיר, רק כשהשחקן פונה אישית לאדמין. בלי שום
+-- policy/grant select — נגישה אך ורק דרך admin_create_player_relink_code/
+-- redeem_player_relink_code (functions.sql), אותו דפוס כמו player_grades.
+create table if not exists player_relink_codes (
+  id bigint generated always as identity primary key,
+  player_id text not null references players(id) on delete cascade,
+  code text not null,
+  created_at timestamptz not null default now(),
+  used_at timestamptz,
+  expires_at timestamptz not null default (now() + interval '24 hours')
+);
+alter table player_relink_codes enable row level security;

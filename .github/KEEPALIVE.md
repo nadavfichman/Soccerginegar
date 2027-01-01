@@ -7,6 +7,9 @@
 "Ping Supabase to prevent free-tier auto-pause") עצמו היה עלול
 להיעצר בשקט אחרי כחודשיים בלי שום commit אחר בריפו.
 
-מעודכן אוטומטית בערך פעם בשבועיים ע"י scheduled task.
+מעודכן אוטומטית פעם בשבועיים (1 ו-15 לחודש) ע"י ה-job `keepalive-heartbeat`
+ב-`.github/workflows/smoke-test.yml` עצמו — לא ע"י scheduled task של Claude.
+(נוסה קודם עם scheduled task, אבל ה-commit+push דורש אישור אינטראקטיבי
+שאף פעם לא ניתן ל-session מתוזמן בלי אדם מול המסך, אז זה לא עבד בפועל.)
 
 Last heartbeat: 2026-12-10T00:00:00Z

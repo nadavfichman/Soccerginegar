@@ -10,6 +10,10 @@ on:
   # הזה (ר' ה-if שלו למטה) כדי לא לבזבז דקות CI מיותרות על e2e מלא כל יום.
   schedule:
     - cron: "0 6 * * *"
+    # שומר-חיים דו-שבועי ל-KEEPALIVE.md (ר' ה-job keepalive-heartbeat למטה) —
+    # מחליף scheduled task של Claude שניסה ולא הצליח לבצע commit+push בלי
+    # אדם מול המסך לאשר; ה-workflow עצמו דוחף עם GITHUB_TOKEN, בלי אישור.
+    - cron: "0 8 1,15 * *"
 
 jobs:
   smoke:
@@ -60,7 +64,7 @@ jobs:
   production-canary:
     name: Verify production APP_URL is live
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || github.event.schedule == '0 6 * * *')
     steps:
       - uses: actions/checkout@v4
 
@@ -103,3 +107,28 @@ jobs:
           curl -sf "$SUPA_URL/rest/v1/games?select=id&limit=1" \
             -H "apikey: $SUPA_KEY" -H "Authorization: Bearer $SUPA_KEY" > /dev/null
           echo "Supabase נפגש — נשאר פעיל."
+
+  # מעדכן את .github/KEEPALIVE.md פעם בשבועיים (1/15 לחודש) כדי שריפו הזה
+  # לא ייחשב "לא פעיל" ו-GitHub לא ישבית אוטומטית את ה-cron של ה-job הזה
+  # עצמו אחרי 60 יום בלי commit. רץ ישירות ב-workflow (GITHUB_TOKEN), לא
+  # דרך session של Claude — ר' ההערה למעלה ליד ה-cron השני.
+  keepalive-heartbeat:
+    name: Update KEEPALIVE.md heartbeat
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' && github.event.schedule == '0 8 1,15 * *'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Update heartbeat timestamp and push
+        run: |
+          TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          sed -i "s/^Last heartbeat:.*/Last heartbeat: $TS/" .github/KEEPALIVE.md
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/KEEPALIVE.md
+          git commit -m "keepalive: heartbeat update ($TS)"
+          git push
